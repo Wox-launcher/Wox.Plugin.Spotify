@@ -1,4 +1,4 @@
-import { Context, MapString, NewContext, Plugin, PluginInitParams, PublicAPI, Query, Result, WoxPreview } from "@wox-launcher/wox-plugin"
+import { Context, MapString, NewContext, Plugin, PluginInitParams, PublicAPI, Query, RestoreQueryResultRequest, Result, WoxPreview } from "@wox-launcher/wox-plugin"
 import {
   activateDevice,
   auth,
@@ -20,56 +20,74 @@ import {
   updateAccessToken,
   updateAccessTokenByCode
 } from "./spotify"
-import { AccessToken, Track } from "@spotify/web-api-ts-sdk"
-import { activateImg, authImg, followOrLoveImg, nextImg, pauseImg, playingLottieImg, previousImg, resumeOrPlayImg } from "./asset"
+import { AccessToken, Artist, Device, Track } from "@spotify/web-api-ts-sdk"
+import { activateImg, authImg, followOrLoveImg, nextImg, pauseImg, playingImg, previousImg, resumeOrPlayImg } from "./asset"
 
 let api: PublicAPI
 
-const listDevices = async (ctx: Context, query: Query): Promise<Result[]> => {
-  const devices = await getDevices()
-  return devices.devices.map(device => {
-    return {
-      Title: device.name + (device.is_active ? " - Active" : ""),
-      SubTitle: device.type,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Actions: [
-        {
-          Name: "Activate",
-          Icon: activateImg,
-          Action: async () => {
-            if (!device.is_active && device.id) {
-              await activateDevice(device.id)
+const defaultIcon = {
+  ImageType: "relative" as const,
+  ImageData: "images/app.png"
+}
+
+const buildDeviceResult = (device: Device, ctx?: Context, rawQuery?: string): Result => {
+  const result: Result = {
+    Title: device.name + (device.is_active ? " - Active" : ""),
+    SubTitle: device.type,
+    Icon: defaultIcon,
+    Actions: [
+      {
+        Name: "Activate",
+        Icon: activateImg,
+        Action: async () => {
+          if (!device.is_active && device.id) {
+            await activateDevice(device.id)
+            if (ctx && rawQuery) {
               // wait 1 second for the device to be activated
               setTimeout(async () => {
-                await api.ChangeQuery(ctx, { QueryType: "input", QueryText: query.RawQuery })
+                await api.ChangeQuery(ctx, { QueryType: "input", QueryText: rawQuery })
               }, 1000)
             }
           }
         }
-      ]
+      }
+    ]
+  }
+  if (device.id) {
+    result.IdentityKey = `spotify:device:${device.id}`
+    result.Restore = {
+      Dynamic: true,
+      Data: {
+        kind: "device",
+        id: device.id
+      }
     }
-  })
+  }
+  return result
 }
 
-const playing = async (): Promise<Result[]> => {
-  const current = await getCurrentlyPlaying()
-  if (current === null) {
-    return me()
-  }
+const listDevices = async (ctx: Context, query: Query): Promise<Result[]> => {
+  const devices = await getDevices()
+  return devices.devices.map(device => buildDeviceResult(device, ctx, query.RawQuery))
+}
 
-  const itemTrack = current.item as Track
-  const currentResult = {
-    Title: `${current.item.name}`,
+const buildNowPlayingResult = (itemTrack: Track, isPlaying: boolean): Result => {
+  return {
+    IdentityKey: "spotify:now-playing",
+    Title: `${itemTrack.name}`,
     SubTitle: `by ${itemTrack.artists.map(artist => artist.name).join(", ")}`,
-    Icon: playingLottieImg,
+    Icon: playingImg,
     Preview: getPreviewForTrack(itemTrack),
     Group: "Playing",
     GroupScore: 100,
+    Restore: {
+      Dynamic: true,
+      Data: {
+        kind: "now-playing"
+      }
+    },
     Actions: [
-      current.is_playing
+      isPlaying
         ? {
             Name: "Pause",
             Icon: pauseImg,
@@ -99,92 +117,278 @@ const playing = async (): Promise<Result[]> => {
         }
       }
     ]
-  } as Result
+  }
+}
 
-  const queue = await getUserQueue()
-  const queueResult = queue.queue.map(item => {
-    const track = item as Track
-    return {
-      Title: track.name,
-      SubTitle: `by ${track.artists.map(artist => artist.name).join(", ")}`,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Group: "Queue",
-      GroupScore: 90,
-      Preview: getPreviewForTrack(track),
-      Actions: [
-        {
-          Name: "Play",
-          Icon: resumeOrPlayImg,
+const buildTrackResult = (track: Track, options: { group?: string; groupScore?: number; includePlayAction?: boolean; logPlay?: boolean } = {}): Result => {
+  const id = track.id || track.uri
+  const result: Result = {
+    Title: track.name,
+    SubTitle: `by ${track.artists.map(artist => artist.name).join(", ")}`,
+    Icon: defaultIcon,
+    Preview: getPreviewForTrack(track),
+    ...(options.group ? { Group: options.group } : {}),
+    ...(options.groupScore !== undefined ? { GroupScore: options.groupScore } : {})
+  }
+  if (id) {
+    result.IdentityKey = `spotify:track:${id}`
+  }
+  if (track.uri) {
+    result.Restore = {
+      Dynamic: false,
+      Data: {
+        kind: "track",
+        id: track.id || "",
+        uri: track.uri
+      }
+    }
+  }
+  if (options.includePlayAction !== false) {
+    result.Actions = [
+      {
+        Name: "Play",
+        Icon: resumeOrPlayImg,
+        Action: async () => {
+          if (options.logPlay) {
+            await api.Log(NewContext(), "Info", `playing ${track.uri}`)
+          }
+          await play(track.uri)
+        }
+      }
+    ]
+  }
+  return result
+}
+
+const buildPlaylistResult = (
+  item: { id: string; name: string; uri: string; images: { url: string }[] },
+  options: { group?: string; groupScore?: number; includeFollowAction?: boolean } = {}
+): Result => {
+  const actions: Result["Actions"] = [
+    {
+      Name: "Play",
+      Icon: resumeOrPlayImg,
+      Action: async () => {
+        await play(item.uri)
+      }
+    }
+  ]
+  if (options.includeFollowAction) {
+    actions.push({
+      Name: "Follow",
+      Icon: followOrLoveImg,
+      Action: async () => {
+        const user = await getCurrentUserInfo()
+        await user.playlists.follow(item.id)
+      }
+    })
+  }
+  return {
+    IdentityKey: `spotify:playlist:${item.id}`,
+    Title: item.name,
+    Icon: defaultIcon,
+    ...(options.group ? { Group: options.group } : {}),
+    ...(options.groupScore !== undefined ? { GroupScore: options.groupScore } : {}),
+    Preview: {
+      PreviewType: "markdown",
+      PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
+      PreviewProperties: {}
+    },
+    Restore: {
+      Dynamic: false,
+      Data: {
+        kind: "playlist",
+        id: item.id,
+        uri: item.uri
+      }
+    },
+    Actions: actions
+  }
+}
+
+const buildArtistResult = (item: Artist, options: { group?: string; groupScore?: number; score?: number; includeFollowAction?: boolean } = {}): Result => {
+  const actions: Result["Actions"] = [
+    {
+      Name: "Play",
+      Icon: resumeOrPlayImg,
+      Action: async () => {
+        await play(item.uri)
+      }
+    }
+  ]
+  if (options.includeFollowAction) {
+    actions.push({
+      Name: "Follow",
+      Icon: followOrLoveImg,
+      Action: async () => {
+        const user = await getCurrentUserInfo()
+        await user.followArtistsOrUsers([item.id], "artist")
+      }
+    })
+  }
+  return {
+    IdentityKey: `spotify:artist:${item.id}`,
+    Title: item.name,
+    Icon: defaultIcon,
+    ...(options.group ? { Group: options.group } : {}),
+    ...(options.groupScore !== undefined ? { GroupScore: options.groupScore } : {}),
+    ...(options.score !== undefined ? { Score: options.score } : {}),
+    Preview: {
+      PreviewType: "markdown",
+      PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
+      PreviewProperties: {
+        Followers: `${item.followers.total}`,
+        Popularity: `${item.popularity}`
+      }
+    },
+    Restore: {
+      Dynamic: false,
+      Data: {
+        kind: "artist",
+        id: item.id,
+        uri: item.uri
+      }
+    },
+    Actions: actions
+  }
+}
+
+const buildAlbumResult = (
+  item: { id: string; name: string; uri: string; artists: { name: string }[]; images: { url: string }[] },
+  options: { group?: string; groupScore?: number } = {}
+): Result => {
+  return {
+    IdentityKey: `spotify:album:${item.id}`,
+    Title: item.name,
+    SubTitle: `by ${item.artists.map(artist => artist.name).join(", ")}`,
+    Icon: defaultIcon,
+    ...(options.group ? { Group: options.group } : {}),
+    ...(options.groupScore !== undefined ? { GroupScore: options.groupScore } : {}),
+    Preview: {
+      PreviewType: "markdown",
+      PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
+      PreviewProperties: {}
+    },
+    Restore: {
+      Dynamic: false,
+      Data: {
+        kind: "album",
+        id: item.id,
+        uri: item.uri
+      }
+    },
+    Actions: [
+      {
+        Name: "Play",
+        Icon: resumeOrPlayImg,
+        Action: async () => {
+          await play(item.uri)
+        }
+      }
+    ]
+  }
+}
+
+const buildNextCommandResult = (): Result => ({
+  IdentityKey: "spotify:command:next",
+  Title: "Skip to next",
+  Icon: defaultIcon,
+  Restore: {
+    Dynamic: false,
+    Data: {
+      kind: "command",
+      command: "next"
+    }
+  },
+  Actions: [
+    {
+      Name: "Next",
+      Icon: nextImg,
+      Action: async () => {
+        await next()
+      }
+    }
+  ]
+})
+
+const buildPrevCommandResult = (): Result => ({
+  IdentityKey: "spotify:command:prev",
+  Title: "Skip to previous",
+  Icon: defaultIcon,
+  Restore: {
+    Dynamic: false,
+    Data: {
+      kind: "command",
+      command: "prev"
+    }
+  },
+  Actions: [
+    {
+      Name: "Previous",
+      Icon: previousImg,
+      Action: async () => {
+        await previous()
+      }
+    }
+  ]
+})
+
+const buildToggleCommandResult = (isPlaying: boolean): Result => ({
+  IdentityKey: "spotify:command:toggle",
+  Title: isPlaying ? "Pause" : "Resume",
+  Icon: defaultIcon,
+  Restore: {
+    Dynamic: true,
+    Data: {
+      kind: "command",
+      command: "toggle"
+    }
+  },
+  Actions: [
+    isPlaying
+      ? {
+          Name: "Pause",
+          Icon: pauseImg,
           Action: async () => {
-            await play(track.uri)
+            await pause()
           }
         }
-      ]
-    } as Result
-  })
+      : {
+          Name: "Resume",
+          Icon: resumeOrPlayImg,
+          Action: async () => {
+            await resume()
+          }
+        }
+  ]
+})
+
+const playing = async (): Promise<Result[]> => {
+  const current = await getCurrentlyPlaying()
+  if (current === null) {
+    return me()
+  }
+
+  const itemTrack = current.item as Track
+  const currentResult = buildNowPlayingResult(itemTrack, current.is_playing)
+
+  const queue = await getUserQueue()
+  const queueResult = queue.queue.map(item => buildTrackResult(item as Track, { group: "Queue", groupScore: 90 }))
 
   return [currentResult, ...queueResult]
 }
 
 const skipToNext = async (): Promise<Result[]> => {
-  return [
-    {
-      Title: "Skip to next",
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Actions: [
-        {
-          Name: "Next",
-          Icon: nextImg,
-          Action: async () => {
-            await next()
-          }
-        }
-      ]
-    }
-  ]
+  return [buildNextCommandResult()]
 }
 
 const skipToPrev = async (): Promise<Result[]> => {
-  return [
-    {
-      Title: "Skip to previous",
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Actions: [
-        {
-          Name: "Previous",
-          Icon: previousImg,
-          Action: async () => {
-            await previous()
-          }
-        }
-      ]
-    }
-  ]
+  return [buildPrevCommandResult()]
 }
 
 const showRecent = async (): Promise<Result[]> => {
   const recent = await getRecentlyPlayed()
-  return recent.items.map(item => {
-    const track = item.track
-    return {
-      Title: track.name,
-      SubTitle: `by ${track.artists.map(artist => artist.name).join(", ")}`,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Preview: getPreviewForTrack(track)
-    }
-  })
+  return recent.items.map(item => buildTrackResult(item.track))
 }
 
 const showSearch = async (ctx: Context, query: Query): Promise<Result[]> => {
@@ -193,10 +397,7 @@ const showSearch = async (ctx: Context, query: Query): Promise<Result[]> => {
       {
         Title: "Search",
         SubTitle: "enter a search query",
-        Icon: {
-          ImageType: "relative",
-          ImageData: "images/app.png"
-        }
+        Icon: defaultIcon
       }
     ]
   }
@@ -206,137 +407,25 @@ const showSearch = async (ctx: Context, query: Query): Promise<Result[]> => {
 
   if (searchResults.playlists) {
     results = results.concat(
-      searchResults.playlists.items.slice(0, 5).map(item => {
-        return {
-          Title: item.name,
-          Icon: {
-            ImageType: "relative",
-            ImageData: "images/app.png"
-          },
-          Group: "Playlists",
-          GroupScore: 170,
-          Preview: {
-            PreviewType: "markdown",
-            PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
-            PreviewProperties: {}
-          },
-          Actions: [
-            {
-              Name: "Play",
-              Icon: resumeOrPlayImg,
-              Action: async () => {
-                await play(item.uri)
-              }
-            },
-            {
-              Name: "Follow",
-              Icon: followOrLoveImg,
-              Action: async () => {
-                const user = await getCurrentUserInfo()
-                await user.playlists.follow(item.id)
-              }
-            }
-          ]
-        }
-      })
+      searchResults.playlists.items.slice(0, 5).map(item => buildPlaylistResult(item, { group: "Playlists", groupScore: 170, includeFollowAction: true }))
     )
   }
 
   if (searchResults.artists) {
     results = results.concat(
-      searchResults.artists.items.slice(0, 5).map(item => {
-        return {
-          Title: item.name,
-          Icon: {
-            ImageType: "relative",
-            ImageData: "images/app.png"
-          },
-          Group: "Artists",
-          GroupScore: 150,
-          Preview: {
-            PreviewType: "markdown",
-            PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
-            PreviewProperties: {
-              Followers: `${item.followers.total}`,
-              Popularity: `${item.popularity}`
-            }
-          },
-          Actions: [
-            {
-              Name: "Play",
-              Icon: resumeOrPlayImg,
-              Action: async () => {
-                await play(item.uri)
-              }
-            },
-            {
-              Name: "Follow",
-              Icon: followOrLoveImg,
-              Action: async () => {
-                const user = await getCurrentUserInfo()
-                await user.followArtistsOrUsers([item.id], "artist")
-              }
-            }
-          ]
-        }
-      })
+      searchResults.artists.items.slice(0, 5).map(item => buildArtistResult(item, { group: "Artists", groupScore: 150, includeFollowAction: true }))
     )
   }
 
   if (searchResults.tracks) {
     results = results.concat(
-      searchResults.tracks.items.slice(0, 5).map(item => {
-        const track = item as Track
-        return {
-          Title: track.name,
-          SubTitle: `by ${track.artists.map(artist => artist.name).join(", ")}`,
-          Icon: {
-            ImageType: "relative",
-            ImageData: "images/app.png"
-          },
-          Group: "Tracks",
-          GroupScore: 100,
-          Preview: getPreviewForTrack(track),
-          Actions: [
-            {
-              Name: "Play",
-              Action: async () => {
-                await play(track.uri)
-              }
-            }
-          ]
-        } as Result
-      })
+      searchResults.tracks.items.slice(0, 5).map(item => buildTrackResult(item as Track, { group: "Tracks", groupScore: 100 }))
     )
   }
 
   if (searchResults.albums) {
     results = results.concat(
-      searchResults.albums.items.slice(0, 5).map(item => {
-        return {
-          Title: item.name,
-          SubTitle: `by ${item.artists.map(artist => artist.name).join(", ")}`,
-          Icon: {
-            ImageType: "relative",
-            ImageData: "images/app.png"
-          },
-          Group: "Albums",
-          GroupScore: 90,
-          Preview: {
-            PreviewType: "markdown",
-            PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
-            PreviewProperties: {}
-          },
-          Actions: [
-            {
-              Name: "Play",
-              Action: async () => {
-                await play(item.uri)
-              }
-            }
-          ]
-        }
-      })
+      searchResults.albums.items.slice(0, 5).map(item => buildAlbumResult(item, { group: "Albums", groupScore: 90 }))
     )
   }
 
@@ -349,45 +438,7 @@ const toggle = async (): Promise<Result[]> => {
     return []
   }
 
-  if (current.is_playing) {
-    return [
-      {
-        Title: "Pause",
-        Icon: {
-          ImageType: "relative",
-          ImageData: "images/app.png"
-        },
-        Actions: [
-          {
-            Name: "Pause",
-            Icon: pauseImg,
-            Action: async () => {
-              await pause()
-            }
-          }
-        ]
-      }
-    ]
-  } else {
-    return [
-      {
-        Title: "Resume",
-        Icon: {
-          ImageType: "relative",
-          ImageData: "images/app.png"
-        },
-        Actions: [
-          {
-            Name: "Resume",
-            Icon: resumeOrPlayImg,
-            Action: async () => {
-              await resume()
-            }
-          }
-        ]
-      }
-    ]
-  }
+  return [buildToggleCommandResult(current.is_playing)]
 }
 
 const me = async (): Promise<Result[]> => {
@@ -416,120 +467,22 @@ const me = async (): Promise<Result[]> => {
 
   //playlists
   const playlists = await current.playlists.playlists()
-  const playlistResults = playlists.items.map(item => {
-    return {
-      Title: item.name,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Group: "Playlists",
-      GroupScore: 90,
-      Preview: {
-        PreviewType: "markdown",
-        PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
-        PreviewProperties: {}
-      },
-      Actions: [
-        {
-          Name: "Play",
-          Icon: resumeOrPlayImg,
-          Action: async () => {
-            await play(item.uri)
-          }
-        }
-      ]
-    } as Result
-  })
+  const playlistResults = playlists.items.map(item => buildPlaylistResult(item, { group: "Playlists", groupScore: 90 }))
   results = results.concat(playlistResults)
 
   //artists
   const artists = await current.followedArtists()
-  const artistResults = artists.artists.items.map(item => {
-    return {
-      Title: item.name,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Group: "Artists",
-      GroupScore: 80,
-      Score: item.popularity,
-      Preview: {
-        PreviewType: "markdown",
-        PreviewData: `${item.images.length > 0 ? `![${item.name}](${item.images[0].url})` : ""}`,
-        PreviewProperties: {
-          Followers: `${item.followers.total}`,
-          Popularity: `${item.popularity}`
-        }
-      },
-      Actions: [
-        {
-          Name: "Play",
-          Icon: resumeOrPlayImg,
-          Action: async () => {
-            await play(item.uri)
-          }
-        }
-      ]
-    } as Result
-  })
+  const artistResults = artists.artists.items.map(item => buildArtistResult(item, { group: "Artists", groupScore: 80, score: item.popularity }))
   results = results.concat(artistResults)
 
   //tracks
   const tracks = await current.tracks.savedTracks()
-  const trackResults = tracks.items.map(item => {
-    return {
-      Title: item.track.name,
-      SubTitle: `by ${item.track.artists.map(artist => artist.name).join(", ")}`,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Group: "Tracks",
-      GroupScore: 70,
-      Preview: getPreviewForTrack(item.track),
-      Actions: [
-        {
-          Name: "Play",
-          Icon: resumeOrPlayImg,
-          Action: async () => {
-            await play(item.track.uri)
-          }
-        }
-      ]
-    } as Result
-  })
+  const trackResults = tracks.items.map(item => buildTrackResult(item.track, { group: "Tracks", groupScore: 70 }))
   results = results.concat(trackResults)
 
   //albums
   const albums = await current.albums.savedAlbums()
-  const albumResults = albums.items.map(item => {
-    return {
-      Title: item.album.name,
-      SubTitle: `by ${item.album.artists.map(artist => artist.name).join(", ")}`,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Group: "Albums",
-      GroupScore: 60,
-      Preview: {
-        PreviewType: "markdown",
-        PreviewData: `${item.album.images.length > 0 ? `![${item.album.name}](${item.album.images[0].url})` : ""}`,
-        PreviewProperties: {}
-      },
-      Actions: [
-        {
-          Name: "Play",
-          Icon: resumeOrPlayImg,
-          Action: async () => {
-            await play(item.album.uri)
-          }
-        }
-      ]
-    } as Result
-  })
+  const albumResults = albums.items.map(item => buildAlbumResult(item.album, { group: "Albums", groupScore: 60 }))
   results = results.concat(albumResults)
 
   return results
@@ -556,28 +509,7 @@ const getPreviewForTrack = (track: Track): WoxPreview => {
 
 const userQueue = async (): Promise<Result[]> => {
   const queue = await getUserQueue()
-  return queue.queue.map(item => {
-    const track = item as Track
-    return {
-      Title: track.name,
-      SubTitle: `by ${track.artists.map(artist => artist.name).join(", ")}`,
-      Icon: {
-        ImageType: "relative",
-        ImageData: "images/app.png"
-      },
-      Preview: getPreviewForTrack(track),
-      Actions: [
-        {
-          Name: "Play",
-          Icon: resumeOrPlayImg,
-          Action: async () => {
-            await api.Log(NewContext(), "Info", `playing ${track.uri}`)
-            await play(track.uri)
-          }
-        }
-      ]
-    }
-  })
+  return queue.queue.map(item => buildTrackResult(item as Track, { logPlay: true }))
 }
 
 export const plugin: Plugin = {
@@ -630,10 +562,7 @@ export const plugin: Plugin = {
         {
           Title: "Authenticate",
           SubTitle: "select this to authenticate" + query.Search,
-          Icon: {
-            ImageType: "relative",
-            ImageData: "images/app.png"
-          },
+          Icon: defaultIcon,
           Actions: [
             {
               Name: "Auth",
@@ -673,5 +602,88 @@ export const plugin: Plugin = {
     }
 
     return playing()
+  },
+
+  restoreQueryResult: async (_ctx: Context, request: RestoreQueryResultRequest): Promise<Result | null> => {
+    const kind = request.Data.kind
+    if (kind === "command") {
+      if (request.Data.command === "next") return buildNextCommandResult()
+      if (request.Data.command === "prev") return buildPrevCommandResult()
+      if (request.Data.command === "toggle") {
+        if (!isTokenValid()) throw new Error("Spotify authentication required")
+        const current = await getCurrentlyPlaying()
+        return buildToggleCommandResult(current?.is_playing ?? false)
+      }
+      return null
+    }
+
+    if (kind === "now-playing") {
+      if (!isTokenValid()) throw new Error("Spotify authentication required")
+      const current = await getCurrentlyPlaying()
+      if (!current || !current.item || current.item.type !== "track") {
+        return null
+      }
+      return buildNowPlayingResult(current.item as Track, current.is_playing)
+    }
+
+    if (kind === "device") {
+      if (!isTokenValid()) throw new Error("Spotify authentication required")
+      const deviceId = request.Data.id
+      if (!deviceId) return null
+      const devices = await getDevices()
+      const device = devices.devices.find(item => item.id === deviceId)
+      if (!device) {
+        throw new Error(`Spotify device unavailable: ${deviceId}`)
+      }
+      return buildDeviceResult(device)
+    }
+
+    if (kind === "track" || kind === "album" || kind === "artist" || kind === "playlist") {
+      const uri = request.Data.uri
+      if (!uri) return null
+      const actions: Result["Actions"] = [
+        {
+          Name: "Play",
+          Icon: resumeOrPlayImg,
+          Action: async () => {
+            await play(uri)
+          }
+        }
+      ]
+      if (kind === "playlist" && request.Data.id) {
+        const playlistId = request.Data.id
+        actions.push({
+          Name: "Follow",
+          Icon: followOrLoveImg,
+          Action: async () => {
+            const user = await getCurrentUserInfo()
+            await user.playlists.follow(playlistId)
+          }
+        })
+      } else if (kind === "artist" && request.Data.id) {
+        const artistId = request.Data.id
+        actions.push({
+          Name: "Follow",
+          Icon: followOrLoveImg,
+          Action: async () => {
+            const user = await getCurrentUserInfo()
+            await user.followArtistsOrUsers([artistId], "artist")
+          }
+        })
+      }
+      return {
+        IdentityKey: request.IdentityKey,
+        Title: request.Title,
+        SubTitle: request.SubTitle,
+        Icon: request.Icon,
+        Restore: {
+          Dynamic: false,
+          Data: request.Data
+        },
+        Actions: actions
+      }
+    }
+
+    return null
   }
 }
