@@ -6,17 +6,29 @@
   "Name": "Spotify",
   "Description": "Spotify integration",
   "Author": "Wox-launcher",
-  "Version": "0.0.4",
+  "Version": "1.0.0",
   "MinWoxVersion": "2.5.2",
-  "Runtime": "nodejs",
+  "Runtime": "WASM",
   "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
-  "Entry": "index.js",
+  "Entry": "wox_plugin_spotify.wasm",
   "Icon": "relative:images/app.png",
   "SupportedOS": [
     "windows",
     "linux",
     "darwin"
   ],
+  "Lifecycle": {
+    "Mode": "on_demand"
+  },
+  "Permissions": {
+    "Network": [
+      "accounts.spotify.com",
+      "api.spotify.com"
+    ],
+    "Capabilities": [
+      "open_url"
+    ]
+  },
   "Commands": [
     {
       "Command": "auth",
