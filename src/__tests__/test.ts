@@ -95,7 +95,7 @@ test("handles Spotify auth deeplink arguments from the host callback", async () 
 test("requires Spotify client ID before any query", () => {
   const metadata = JSON.parse(readFileSync(path.join(__dirname, "../../plugin.json"), "utf8"))
 
-  expect(metadata.MinWoxVersion).toBe("2.0.3")
+  expect(metadata.MinWoxVersion).toBe("2.5.2")
   expect(metadata.QueryRequirements).toEqual({
     AnyQuery: [
       {

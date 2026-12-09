@@ -1,6 +1,6 @@
 {
   "name": "spotify-wox",
-  "version": "0.0.2",
+  "version": "0.0.4",
   "scripts": {
     "build": "pnpm clean && ncc build src/index.ts -o dist && babel dist --out-dir dist && node -e \"const { cpSync } = require('fs'); cpSync('images', 'dist/images', { recursive: true }); cpSync('plugin.json', 'dist/plugin.json');\"",
     "package": "pnpm build && node scripts/zip-dist.js",
