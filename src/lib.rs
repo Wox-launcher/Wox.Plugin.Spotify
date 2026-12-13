@@ -1,4 +1,5 @@
 mod spotify;
+mod widget;
 
 use spotify::{
     activate_device, clear_stored_token, ensure_valid_token, exchange_code_for_token,
@@ -9,8 +10,9 @@ use spotify::{
 };
 use std::collections::HashMap;
 use wox_plugin::{
-    export_wox_plugin, Context, InitParams, LogLevel, PlainQuery, PluginResult, Query,
-    QueryResponse, QueryResult, QueryResultAction, QueryResultRestore, RestoreQueryResultRequest,
+    export_wox_plugin, Context, GetWidgetSnapshotsOption, GetWidgetSnapshotsResult, InitParams,
+    LogLevel, PlainQuery, PluginResult, Query, QueryResponse, QueryResult, QueryResultAction,
+    QueryResultRestore, RestoreQueryResultRequest, RunWidgetActionOption, RunWidgetActionResult,
     WoxApi, WoxImage, WoxPlugin, WoxPreview,
 };
 
@@ -780,6 +782,24 @@ impl WoxPlugin for SpotifyPlugin {
             }
             _ => Ok(None),
         }
+    }
+
+    fn get_widget_snapshots(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        option: GetWidgetSnapshotsOption,
+    ) -> PluginResult<GetWidgetSnapshotsResult> {
+        widget::snapshots(ctx, api, option)
+    }
+
+    fn run_widget_action(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        option: RunWidgetActionOption,
+    ) -> PluginResult<RunWidgetActionResult> {
+        widget::widget_action(ctx, api, option)
     }
 }
 

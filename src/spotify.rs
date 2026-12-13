@@ -126,6 +126,7 @@ pub struct Playlist {
 #[serde(default)]
 pub struct CurrentlyPlayingResponse {
     pub is_playing: bool,
+    pub progress_ms: Option<i64>,
     pub item: Option<Track>,
 }
 

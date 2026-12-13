@@ -6,7 +6,7 @@
   "Name": "Spotify",
   "Description": "Spotify integration",
   "Author": "Wox-launcher",
-  "Version": "1.0.0",
+  "Version": "1.1.0",
   "MinWoxVersion": "2.5.2",
   "Runtime": "WASM",
   "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
@@ -113,5 +113,61 @@
         "intervalMs": "200"
       }
     }
-  ]
+  ],
+  "Widgets": [
+    {
+      "Id": "now-playing",
+      "Name": "i18n:widget_now_playing_name",
+      "Description": "i18n:widget_now_playing_description",
+      "Template": "media",
+      "RefreshIntervalSeconds": 30
+    },
+    {
+      "Id": "recent-tracks",
+      "Name": "i18n:widget_recent_tracks_name",
+      "Description": "i18n:widget_recent_tracks_description",
+      "Template": "list",
+      "Title": "i18n:widget_recent_tracks_name",
+      "TitleIcon": "relative:images/app.png",
+      "RefreshIntervalSeconds": 300
+    }
+  ],
+  "I18n": {
+    "en_US": {
+      "widget_now_playing_name": "Now Playing",
+      "widget_now_playing_description": "Show current Spotify track with playback controls",
+      "widget_recent_tracks_name": "Recently Played",
+      "widget_recent_tracks_description": "Show recently played Spotify tracks",
+      "widget_auth_title": "Connect Spotify",
+      "widget_auth_subtitle": "Sign in to control playback and view tracks",
+      "widget_idle_title": "Nothing playing",
+      "widget_idle_subtitle": "Resume Spotify playback",
+      "widget_recent_empty_title": "No recent tracks",
+      "widget_recent_empty_subtitle": "Play something on Spotify to see it here",
+      "widget_action_auth": "Authenticate Spotify",
+      "widget_action_play": "Play",
+      "widget_action_pause": "Pause",
+      "widget_action_previous": "Previous Track",
+      "widget_action_next": "Next Track",
+      "widget_action_play_track": "Play {title}"
+    },
+    "zh_CN": {
+      "widget_now_playing_name": "正在播放",
+      "widget_now_playing_description": "显示当前 Spotify 播放曲目并控制播放",
+      "widget_recent_tracks_name": "最近播放",
+      "widget_recent_tracks_description": "显示最近播放的 Spotify 曲目",
+      "widget_auth_title": "连接 Spotify",
+      "widget_auth_subtitle": "登录后即可查看和控制播放",
+      "widget_idle_title": "当前未播放",
+      "widget_idle_subtitle": "继续播放 Spotify",
+      "widget_recent_empty_title": "暂无最近播放",
+      "widget_recent_empty_subtitle": "在 Spotify 播放音乐后会显示在这里",
+      "widget_action_auth": "登录 Spotify",
+      "widget_action_play": "播放",
+      "widget_action_pause": "暂停",
+      "widget_action_previous": "上一首",
+      "widget_action_next": "下一首",
+      "widget_action_play_track": "播放 {title}"
+    }
+  }
 }
