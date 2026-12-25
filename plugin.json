@@ -6,7 +6,7 @@
   "Name": "Spotify",
   "Description": "Spotify integration",
   "Author": "Wox-launcher",
-  "Version": "1.1.0",
+  "Version": "1.1.1",
   "MinWoxVersion": "2.5.2",
   "Runtime": "WASM",
   "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
