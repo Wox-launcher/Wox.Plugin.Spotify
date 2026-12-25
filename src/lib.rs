@@ -26,7 +26,7 @@ const ACTIVATE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24"
 const PLAYING_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#22c55e"/><path fill="#fff" d="M10 7v8.55A3.5 3.5 0 1 0 12 18V9h4V7z"/></svg>"##;
 
 fn default_icon() -> WoxImage {
-    WoxImage::relative_path("images/app.png")
+    WoxImage::relative_path("images/app.svg")
 }
 
 fn format_duration(ms: i64) -> String {

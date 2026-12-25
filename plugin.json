@@ -11,7 +11,7 @@
   "Runtime": "WASM",
   "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
   "Entry": "wox_plugin_spotify.wasm",
-  "Icon": "relative:images/app.png",
+  "Icon": "relative:images/app.svg",
   "SupportedOS": [
     "windows",
     "linux",
@@ -128,7 +128,7 @@
       "Description": "i18n:widget_recent_tracks_description",
       "Template": "list",
       "Title": "i18n:widget_recent_tracks_name",
-      "TitleIcon": "relative:images/app.png",
+      "TitleIcon": "relative:images/app.svg",
       "RefreshIntervalSeconds": 300
     }
   ],

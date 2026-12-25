@@ -16,7 +16,7 @@ pub const RECENT_TRACKS_WIDGET_ID: &str = "recent-tracks";
 
 const ACTION_AUTH: &str = "auth";
 const ACTION_RESUME: &str = "resume";
-const APP_ICON: &str = "relative:images/app.png";
+const APP_ICON: &str = "relative:images/app.svg";
 const MAX_ITEMS: usize = 12;
 
 fn auth_snapshot() -> WidgetSnapshot {
